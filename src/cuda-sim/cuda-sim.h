@@ -145,6 +145,8 @@ class cuda_sim {
   char *opcode_initiation_dp;
   char *opcode_initiation_sfu;
   char *opcode_initiation_tensor;
+  // [ada-ext] Turing/Ampere/Ada execution-unit mapping (see cuda-sim.cc)
+  bool ptx_bitop_on_sfu;
   int cp_count;
   int cp_cta_resume;
   int g_ptxinfo_error_detected;

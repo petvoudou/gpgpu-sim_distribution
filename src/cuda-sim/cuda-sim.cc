@@ -87,6 +87,13 @@ void cuda_sim::ptx_opcocde_latency_options(option_parser_t opp) {
                          "Opcode latencies for Tensor instructions"
                          "Default 64",
                          "64");
+  // [ada-ext] On Turing and later, POPC/FLO/BREV run on the XU (the SFU's
+  // pipe, 16 lanes/clk/SM, ~17-cycle latency), not on the integer ALU.
+  option_parser_register(
+      opp, "-ptx_bitop_on_sfu", OPT_BOOL, &ptx_bitop_on_sfu,
+      "Execute popc/clz/brev/bfind on the SFU with the SFU latency and "
+      "initiation interval (Turing+ XU pipe). Default 0",
+      "0");
   option_parser_register(
       opp, "-ptx_opcode_initiation_int", OPT_CSTR, &opcode_initiation_int,
       "Opcode initiation intervals for integers <ADD,MAX,MUL,MAD,DIV,SHFL>"
@@ -1040,6 +1047,16 @@ void ptx_instruction::set_opcode_and_latency() {
     case MATCH_OP:
       latency = int_latency[5];
       initiation_interval = int_init[5];
+      break;
+    case POPC_OP:
+    case CLZ_OP:
+    case BREV_OP:
+    case BFIND_OP:
+      if (gpgpu_ctx->func_sim->ptx_bitop_on_sfu) {  // [ada-ext]
+        latency = sfu_latency;
+        initiation_interval = sfu_init;
+        op = SFU_OP;
+      }
       break;
     default:
       break;
