@@ -3093,8 +3093,12 @@ void ldst_unit::writeback() {
         assert(m_next_global.size() <= m_config->m_L1D_config.l1_banks);
         while (!m_next_global.empty()) {
           mem_fetch *mf = m_next_global.front();
-          m_next_wb = mf->get_inst();
+          if (mf == m_global_wb_partial_mf && m_global_wb_partial)
+            m_next_wb = *m_global_wb_partial;  // [ada-ext] resume
+          else
+            m_next_wb = mf->get_inst();
           if (m_operand_collector->writeback(m_next_wb)) {
+            m_global_wb_partial_mf = nullptr;  // [ada-ext]
             if (mf->isatomic()) {
               m_core->decrement_atomic_count(
                   mf->get_wid(), mf->get_access_warp_mask().count());
@@ -3148,6 +3152,9 @@ void ldst_unit::writeback() {
             serviced_client = next_client;
           } else {
             // cannot writeback this instruction yet
+            // [ada-ext] remember which destination registers were written
+            m_global_wb_partial_mf = mf;
+            m_global_wb_partial = std::make_shared<warp_inst_t>(m_next_wb);
             m_next_wb.clear();  // marked as cleared. This does not discard the
                                 // inst. Just try again next cycle
             break;

@@ -2062,6 +2062,14 @@ class ldst_unit : public pipelined_simd_unit {
   Scoreboard *m_scoreboard;
 
   std::deque<mem_fetch *> m_next_global;
+  // [ada-ext] partially written-back instruction of m_next_global.front():
+  // opndcoll_rfu_t::writeback() clears each destination register it got a
+  // bank for and fails on the first busy bank; retrying from a fresh copy of
+  // mf->get_inst() every cycle livelocks when two destination registers map
+  // to the same bank (e.g. ld.global.cg.v4 with sub_core_model: 4 registers
+  // over 2 banks per scheduler).  Keep the progress across cycles instead.
+  mem_fetch *m_global_wb_partial_mf = nullptr;
+  std::shared_ptr<warp_inst_t> m_global_wb_partial;
   warp_inst_t m_next_wb;
   unsigned m_writeback_arb;  // round-robin arbiter for writeback contention
                              // between L1T, L1C, shared
