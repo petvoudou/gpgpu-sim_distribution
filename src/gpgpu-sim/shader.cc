@@ -4606,7 +4606,9 @@ void shader_core_config::set_pipeline_latency() {
 }
 
 void shader_core_ctx::cycle() {
-  if (!isactive() && get_not_completed() == 0) return;
+  if (!isactive() && get_not_completed() == 0 &&
+      !(m_config->warp_exit_no_store_ack && m_stores_in_flight))
+    return;  // [ada-ext] keep draining write acks of retired warps
 
   m_stats->shader_cycles[m_sid]++;
   writeback();
@@ -5033,8 +5035,12 @@ void shader_core_ctx::store_ack(class mem_fetch *mf) {
          ((m_config->gpgpu_perfect_mem || m_memory_config->SST_mode) &&
           mf->get_is_write()));
   unsigned warp_id = mf->get_wid();
+  if (m_stores_in_flight) m_stores_in_flight--;  // [ada-ext]
   // Decrement the number of outstanding store requests
-  m_warp[warp_id]->dec_store_req();
+  if (!m_warp[warp_id]->has_stores() && m_orphan_stores > 0)
+    m_orphan_stores--;  // [ada-ext] ack of a warp that already exited
+  else
+    m_warp[warp_id]->dec_store_req();
   // Decrement the number of outstanding TMA stores
   if (mf->get_inst().is_tma_store()) {
     DPRINTF(CORE_ISSUE,
@@ -5084,8 +5090,14 @@ bool shd_warp_t::functional_done() const {
 }
 
 bool shd_warp_t::hardware_done() const {
-  return functional_done() && stores_done() && tma_loads_done() &&
-         !inst_in_pipeline();
+  bool st = stores_done() ||
+            m_shader->get_config()->warp_exit_no_store_ack;  // [ada-ext]
+  return functional_done() && st && tma_loads_done() && !inst_in_pipeline();
+}
+
+void shd_warp_t::orphan_stores() {
+  m_shader->m_orphan_stores += m_stores_outstanding;
+  m_stores_outstanding = 0;
 }
 
 bool shd_warp_t::waiting() {
@@ -5552,7 +5564,10 @@ unsigned simt_core_cluster::max_cta(const kernel_info_t &kernel) {
 unsigned simt_core_cluster::get_not_completed() const {
   unsigned not_completed = 0;
   for (unsigned i = 0; i < m_config->n_simt_cores_per_cluster; i++)
-    not_completed += m_core[i]->get_not_completed();
+    not_completed +=
+        m_core[i]->get_not_completed() +
+        (m_config->warp_exit_no_store_ack ? m_core[i]->m_stores_in_flight
+                                          : 0);  // [ada-ext] acks in flight
   return not_completed;
 }
 

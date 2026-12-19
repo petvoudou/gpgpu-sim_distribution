@@ -509,6 +509,11 @@ void shader_core_config::reg_options(class OptionParser *opp) {
       "the function unit, instead of at writeback (0 = off)",
       "0");
   option_parser_register(
+      opp, "-gpgpu_warp_exit_no_store_ack", OPT_BOOL, &warp_exit_no_store_ack,
+      "[ada-ext] warps exit without waiting for the write acks of their "
+      "stores (default 0)",
+      "0");
+  option_parser_register(
       opp, "-gpgpu_dep_release_early_dp", OPT_UINT32, &dep_release_early_dp,
       "[ada-ext] -gpgpu_dep_release_early for FP64 instructions (0 = same)",
       "0");

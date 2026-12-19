@@ -121,6 +121,7 @@ class shd_warp_t {
     reset();
   }
   void reset() {
+    if (m_stores_outstanding) orphan_stores();  // [ada-ext]
     assert(m_stores_outstanding == 0);
     assert(m_tma_loads_outstanding == 0);
     assert(m_inst_in_pipeline == 0);
@@ -350,6 +351,10 @@ class shd_warp_t {
 
   bool stores_done() const { return m_stores_outstanding == 0; }
   void inc_store_req() { m_stores_outstanding++; }
+  // [ada-ext] -gpgpu_warp_exit_no_store_ack: a retired warp's in-flight
+  // stores move to a per-core counter
+  void orphan_stores();
+  bool has_stores() const { return m_stores_outstanding > 0; }
   void dec_store_req() {
     assert(m_stores_outstanding > 0);
     m_stores_outstanding--;
@@ -2334,6 +2339,9 @@ class shader_core_config : public core_config {
   // [ada-ext] separate offset for FP64 (its latency is clamped to the
   // initiation interval in the pipeline model); 0 = use dep_release_early
   unsigned dep_release_early_dp = 0;
+  // [ada-ext] a warp may exit (and free its CTA slot) before the write acks
+  // of its stores return; stores are fire-and-forget on hardware
+  bool warp_exit_no_store_ack = false;
 
   unsigned max_sp_latency;
   unsigned max_int_latency;
@@ -2806,7 +2814,10 @@ class shader_core_ctx : public core_t {
   // modifiers
   void mem_instruction_stats(const warp_inst_t &inst);
   void decrement_atomic_count(unsigned wid, unsigned n);
-  void inc_store_req(unsigned warp_id) { m_warp[warp_id]->inc_store_req(); }
+  void inc_store_req(unsigned warp_id) {
+    m_warp[warp_id]->inc_store_req();
+    m_stores_in_flight++;  // [ada-ext]
+  }
   void inc_tma_load_req(unsigned warp_id) {
     m_warp[warp_id]->inc_tma_load_req();
   }
@@ -2817,6 +2828,8 @@ class shader_core_ctx : public core_t {
     m_warp[warp_id]->dec_inst_in_pipeline();
   }  // also used in writeback()
   void store_ack(class mem_fetch *mf);
+  unsigned m_orphan_stores = 0;  // [ada-ext] acks still due to retired warps
+  unsigned m_stores_in_flight = 0;  // [ada-ext] all write acks still due
   bool warp_waiting_at_mem_barrier(unsigned warp_id);
   void set_max_cta(const kernel_info_t &kernel);
   void warp_inst_complete(const warp_inst_t &inst);
