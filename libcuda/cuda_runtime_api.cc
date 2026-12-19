@@ -3174,8 +3174,16 @@ __host__ cudaError_t CUDARTAPI cudaEventElapsedTime(float *ms,
   CUevent_st *s = get_event(start);
   CUevent_st *e = get_event(end);
   if (s == NULL || e == NULL) return g_last_cudaError = cudaErrorUnknown;
-  elapsed_time = e->clock() - s->clock();
-  *ms = 1000 * elapsed_time;
+  // [ada-ext] report *simulated* time (cycles / core clock) instead of the
+  // host wall-clock difference in whole seconds.
+  gpgpu_context *ctx = GPGPU_Context();
+  if (ctx->the_gpgpusim->g_the_gpu_config) {
+    double hz = ctx->the_gpgpusim->g_the_gpu_config->get_core_freq_hz();
+    *ms = (float)((e->sim_cycle() - s->sim_cycle()) * 1000.0 / hz);
+  } else {
+    elapsed_time = e->clock() - s->clock();
+    *ms = 1000 * elapsed_time;
+  }
   return g_last_cudaError = cudaSuccess;
 }
 
