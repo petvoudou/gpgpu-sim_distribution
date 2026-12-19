@@ -1973,7 +1973,7 @@ void mma_impl(const ptx_instruction *pI, core_t *core, warp_inst_t inst) {
             hex_val = (v[k / 2].s64 & 0xffff);
           else
             hex_val = ((v[k / 2].s64 & 0xffff0000) >> 16);
-          nw_v[k].f16 = *(reinterpret_cast<half *>(hex_val));
+          nw_v[k].f16 = *(reinterpret_cast<half *>(&hex_val));  // [ada-ext] regression fix (68a91076 dropped the &)
         }
       }
       if (!((operand_num == 3) && (type2 == F32_TYPE))) {
