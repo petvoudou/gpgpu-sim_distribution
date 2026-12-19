@@ -293,14 +293,20 @@ unsigned ptx_thread_info::get_builtin(int builtin_id, unsigned dim_mod) {
       abort();
       break;
     case NWARPID_REG:
-      feature_not_implemented("%nwarpid");
-      return 0;
+      // [ada-ext] warp slots per SM
+      return get_gpu()->get_config().max_warps_per_shader();
     case PM_REG:
       feature_not_implemented("%pm");
       return 0;
     case SMID_REG:
-      feature_not_implemented("%smid");
-      return 0;
+      // [ada-ext] id of the SM (shader core) running this thread
+      return m_hw_sid;
+    case NSMID_REG:
+      // [ada-ext] number of SMs
+      return get_gpu()->get_config().num_shader();
+    case WARPID_REG:
+      // [ada-ext] hardware warp slot of this thread's warp
+      return m_hw_wid;
     case TID_REG:
       assert(dim_mod < 3);
       if (dim_mod == 0) return m_tid.x;

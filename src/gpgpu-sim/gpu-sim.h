@@ -473,6 +473,10 @@ class gpgpu_sim_config : public power_config,
   }
   unsigned get_core_freq() const { return core_freq; }
   unsigned num_shader() const { return m_shader_config.num_shader(); }
+  // [ada-ext] for %nwarpid
+  unsigned max_warps_per_shader() const {
+    return m_shader_config.max_warps_per_shader;
+  }
   unsigned num_cluster() const { return m_shader_config.n_simt_clusters; }
   unsigned get_max_concurrent_kernel() const { return max_concurrent_kernel; }
 
