@@ -59,7 +59,10 @@ enum special_regs {
   SMID_REG,
   TID_REG,
   WARPID_REG,
-  WARPSZ_REG
+  WARPSZ_REG,
+  GLOBALTIMER_REG,     // [ada-ext] %globaltimer (ns)
+  GLOBALTIMER_LO_REG,  // [ada-ext] %globaltimer_lo
+  GLOBALTIMER_HI_REG   // [ada-ext] %globaltimer_hi
 };
 enum wmma_type {
   LOAD_A,

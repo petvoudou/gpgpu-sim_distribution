@@ -269,7 +269,8 @@ ptx_reg_t ptx_thread_info::get_operand_value(const operand_info &op,
   if (op.get_double_operand_type() == 0) {
     if (((opType != BB128_TYPE) && (opType != BB64_TYPE) &&
          (opType != FF64_TYPE)) ||
-        (op.get_addr_space() != undefined_space)) {
+        (op.get_addr_space() != undefined_space) ||
+        op.is_builtin() /* [ada-ext] e.g. mov.b64 %rd, %globaltimer */) {
       if (op.is_reg()) {
         result = get_reg(op.get_symbol());
       } else if (op.is_builtin()) {

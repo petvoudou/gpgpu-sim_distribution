@@ -214,6 +214,19 @@ unsigned long long ptx_thread_info::get_builtin(int builtin_id,
       return (unsigned long long)(m_gpu->gpu_sim_cycle +
                                   m_gpu->gpu_tot_sim_cycle) *
              get_gpu()->get_config().gpgpu_clock64_scale;
+    case GLOBALTIMER_REG:
+    case GLOBALTIMER_LO_REG:
+    case GLOBALTIMER_HI_REG: {
+      // [ada-ext] nanosecond timer derived from simulated core cycles
+      double hz = get_gpu()->get_config().get_core_freq_hz();
+      unsigned long long ns = (unsigned long long)(
+          (double)(m_gpu->gpu_sim_cycle + m_gpu->gpu_tot_sim_cycle) * 1e9 /
+          hz);
+      if ((builtin_id & 0xFFFF) == GLOBALTIMER_LO_REG)
+        return ns & 0xFFFFFFFFull;
+      if ((builtin_id & 0xFFFF) == GLOBALTIMER_HI_REG) return ns >> 32;
+      return ns;
+    }
     case HALFCLOCK_ID:
       // GPGPUSim clock is 4 times slower - multiply by 4
       // Hardware clock counter is incremented at half the shader clock
