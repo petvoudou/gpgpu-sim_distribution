@@ -202,8 +202,63 @@ symbol_table *gpgpu_context::gpgpu_ptx_sim_load_ptx_from_string(
   return symtab;
 }
 
+// [ada-ext] Make PTX produced with -lineinfo / -G by CUDA >= 11 parseable:
+//  - ".loc f l c, function_name $L__info_stringN, inlined_at f l c" is
+//    reduced to ".loc f l c"
+//  - ".section .debug_* { ... }" blocks are removed
+// Both carry debug metadata only and do not affect simulated timing.
+static void sanitize_ptx_debug_info(const char *filename) {
+  std::ifstream in(filename);
+  if (!in.good()) return;
+  std::stringstream out;
+  std::string line;
+  bool changed = false;
+  int section_depth = 0;  // >0 while inside a .section block
+  bool pending_section = false;
+  while (std::getline(in, line)) {
+    size_t first = line.find_first_not_of(" \t");
+    std::string body = first == std::string::npos ? "" : line.substr(first);
+    if (section_depth > 0 || pending_section) {
+      for (char ch : body) {
+        if (ch == '{') {
+          section_depth++;
+          pending_section = false;
+        } else if (ch == '}') {
+          section_depth--;
+        }
+      }
+      changed = true;
+      continue;
+    }
+    if (body.compare(0, 8, ".section") == 0) {
+      int opens = 0, closes = 0;
+      for (char ch : body) opens += ch == '{', closes += ch == '}';
+      section_depth = opens - closes;
+      pending_section = (opens == 0);
+      changed = true;
+      continue;
+    }
+    if (body.compare(0, 4, ".loc") == 0) {
+      size_t comma = line.find(',');
+      if (comma != std::string::npos) {
+        line = line.substr(0, comma);
+        changed = true;
+      }
+    }
+    out << line << '\n';
+  }
+  in.close();
+  if (changed) {
+    std::ofstream o(filename, std::ios::trunc);
+    o << out.str();
+    printf("GPGPU-Sim PTX: [ada-ext] stripped debug-only directives from %s\n",
+           filename);
+  }
+}
+
 symbol_table *gpgpu_context::gpgpu_ptx_sim_load_ptx_from_filename(
     const char *filename) {
+  sanitize_ptx_debug_info(filename);
   symbol_table *symtab = init_parser(filename);
   printf("GPGPU-Sim PTX: finished parsing EMBEDDED .ptx file %s\n", filename);
   return symtab;
