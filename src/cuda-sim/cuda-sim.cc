@@ -114,6 +114,14 @@ void cuda_sim::ptx_opcocde_latency_options(option_parser_t opp) {
       "critical-path list scheduling (long-latency loads first), keeping "
       "all register and memory dependences. Default 0",
       "0");
+  // [ada-ext] ptxas if-converts short forward branches (e.g. the steps of a
+  // shared-memory tree reduction) into predicated instructions that every
+  // warp issues; the PTX keeps the branches, so inactive warps skip them.
+  option_parser_register(
+      opp, "-ptx_if_convert", OPT_UINT32, &ptx_if_convert,
+      "If-convert '@p bra L; <at most N ALU/load/store instructions>; L:' "
+      "into predicated instructions at load time (0 = off). Default 0",
+      "0");
   option_parser_register(
       opp, "-ptx_opcode_initiation_int", OPT_CSTR, &opcode_initiation_int,
       "Opcode initiation intervals for integers <ADD,MAX,MUL,MAD,DIV,SHFL>"
@@ -421,6 +429,56 @@ void sched_region(std::vector<ptx_instruction *> &reg) {
 }
 }  // namespace
 
+// [ada-ext] if-conversion (-ptx_if_convert N): '@p bra L' followed by at most
+// N unpredicated ALU ops, loads and global/shared stores and then the label L
+// becomes those instructions guarded by @!p. The body must not write p.
+static void ptx_if_convert_function(std::list<ptx_instruction *> &insts,
+                                    unsigned maxn) {
+  unsigned nconv = 0;
+  for (auto it = insts.begin(); it != insts.end(); ++it) {
+    ptx_instruction *br = *it;
+    if (br->is_label() || br->get_opcode() != BRA_OP || !br->has_pred())
+      continue;
+    const symbol *target = br->op_iter_begin()->get_symbol();
+    const symbol *p = br->get_pred_sym();
+    std::vector<std::list<ptx_instruction *>::iterator> body;
+    auto j = std::next(it);
+    bool ok = true;
+    for (; j != insts.end(); ++j) {
+      ptx_instruction *pI = *j;
+      if (pI->is_label()) break;
+      bool st = pI->get_opcode() == ST_OP &&
+                (pI->get_space().get_type() == global_space ||
+                 pI->get_space().get_type() == shared_space);
+      if (st)
+        for (auto o = pI->op_iter_begin(); o != pI->op_iter_end(); ++o)
+          if (o->is_builtin()) st = false;
+      if (pI->has_pred() || !(st || sched_reorderable(pI)) ||
+          body.size() >= maxn) {
+        ok = false;
+        break;
+      }
+      if (!st) {  // the destination must not be the guard predicate
+        std::vector<const symbol *> w;
+        sched_operand_syms(*pI->op_iter_begin(), w);
+        for (auto x : w)
+          if (x == p) ok = false;
+        if (!ok) break;
+      }
+      body.push_back(j);
+    }
+    if (!ok || body.empty() || j == insts.end() ||
+        (*j)->get_label() != target)
+      continue;
+    for (auto b : body)
+      (*b)->set_guard(p, !br->get_pred_neg(), br->get_pred_mod());
+    it = insts.erase(it);  // drop the branch; the label stays
+    if (it != insts.begin()) --it;
+    nconv++;
+  }
+  printf("GPGPU-Sim PTX: [ada-ext] if-converted %u branches\n", nconv);
+}
+
 static void ptx_list_schedule_function(std::list<ptx_instruction *> &insts) {
   std::list<ptx_instruction *> out;
   std::vector<ptx_instruction *> region;
@@ -451,6 +509,9 @@ void function_info::ptx_assemble() {
     return;
   }
 
+  if (gpgpu_ctx->func_sim->ptx_if_convert)  // [ada-ext]
+    ptx_if_convert_function(m_instructions,
+                            gpgpu_ctx->func_sim->ptx_if_convert);
   if (gpgpu_ctx->func_sim->ptx_list_schedule)  // [ada-ext]
     ptx_list_schedule_function(m_instructions);
 

@@ -967,6 +967,13 @@ class ptx_instruction : public warp_inst_t {
   operand_info get_pred() const;
   bool get_pred_neg() const { return m_neg_pred; }
   int get_pred_mod() const { return m_pred_mod; }
+  // [ada-ext] if-conversion (-ptx_if_convert)
+  const symbol *get_pred_sym() const { return m_pred; }
+  void set_guard(const symbol *p, bool neg, int mod) {
+    m_pred = p;
+    m_neg_pred = neg;
+    m_pred_mod = mod;
+  }
   const char *get_source() const { return m_source.c_str(); }
 
   const std::list<int> get_scalar_type() const { return m_scalar_type; }
