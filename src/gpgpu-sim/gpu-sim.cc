@@ -311,6 +311,16 @@ void memory_config::reg_options(class OptionParser *opp) {
       "DRAM timing parameters = "
       "{nbk:tCCD:tRRD:tRCD:tRAS:tRP:tRC:CL:WL:tCDLR:tWR:nbkgrp:tCCDL:tRTPL}",
       "4:2:8:12:21:13:34:9:4:5:13:1:0:0");
+  option_parser_register(
+      opp, "-gpgpu_l2_write_cycles_full", OPT_UINT32, &l2_write_cycles_full,
+      "[ada-ext] L2-slice cycles occupied per full-sector write (default 0)",
+      "0");
+  option_parser_register(
+      opp, "-gpgpu_l2_write_cycles_partial", OPT_UINT32,
+      &l2_write_cycles_partial,
+      "[ada-ext] L2-slice cycles occupied per partial-sector write (default "
+      "0)",
+      "0");
   option_parser_register(opp, "-gpgpu_l2_rop_latency", OPT_UINT32, &rop_latency,
                          "ROP queue latency (default 85)", "85");
   option_parser_register(opp, "-dram_latency", OPT_UINT32, &dram_latency,

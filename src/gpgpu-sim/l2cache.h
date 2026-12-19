@@ -411,6 +411,8 @@ class memory_sub_partition {
     class mem_fetch *req;
   };
   std::queue<rop_delay_t> m_rop;
+  // [ada-ext] first L2 cycle at which this slice accepts the next write
+  unsigned long long m_l2_write_free_cycle = 0;
 
   // these are various FIFOs between units within a memory partition
   fifo_pipeline<mem_fetch> *m_icnt_L2_queue;

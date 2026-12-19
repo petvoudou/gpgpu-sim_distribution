@@ -610,8 +610,24 @@ void memory_sub_partition::cache_cycle(unsigned cycle) {
       if (!interchip_free) {
         ++m_stats->chiplet_write_fail[m_id];
       }
-      if (!output_full && port_free && interchip_free) {
+      // [ada-ext] a write occupies the slice for -gpgpu_l2_write_cycles_*
+      bool write_free = !mf->is_write() || cycle >= m_l2_write_free_cycle;
+      if (!output_full && port_free && interchip_free && write_free) {
         bool accepted = false;
+        // [ada-ext] classify before access(): some paths delete mf
+        const bool wr = mf->is_write();
+        bool wr_partial = false;  // some touched sector not fully written
+        if (wr) {
+          const mem_access_byte_mask_t bm = mf->get_access_byte_mask();
+          const mem_access_sector_mask_t sm = mf->get_access_sector_mask();
+          for (unsigned sc = 0; sc < SECTOR_CHUNCK_SIZE; sc++) {
+            if (!sm.test(sc)) continue;
+            unsigned n = 0;
+            for (unsigned b = sc * SECTOR_SIZE; b < (sc + 1) * SECTOR_SIZE; b++)
+              n += bm.test(b);
+            if (n < SECTOR_SIZE) wr_partial = true;
+          }
+        }
         std::list<cache_event> events;
         enum cache_request_status status =
             m_L2cache->access(mf->get_addr(), mf,
@@ -666,6 +682,11 @@ void memory_sub_partition::cache_cycle(unsigned cycle) {
           assert(!write_sent);
           assert(!read_sent);
           // L2 cache lock-up: will try again next cycle
+        }
+        if (accepted && wr) {  // [ada-ext]
+          unsigned c = wr_partial ? m_config->l2_write_cycles_partial
+                                  : m_config->l2_write_cycles_full;
+          if (c > 0) m_l2_write_free_cycle = (unsigned long long)cycle + c;
         }
         if (accepted) {
           if (from_icnt) {

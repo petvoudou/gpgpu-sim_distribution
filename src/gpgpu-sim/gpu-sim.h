@@ -364,6 +364,9 @@ class memory_config {
   unsigned inter_chiplet_queue_latency;
 
   unsigned rop_latency;
+  // [ada-ext] L2-slice occupancy per write sector (L2 clock cycles): full
+  // sector / partial (byte-masked) sector; 0 = only the data-port model
+  unsigned l2_write_cycles_full = 0, l2_write_cycles_partial = 0;
   unsigned dram_latency;
 
   // DRAM parameters
