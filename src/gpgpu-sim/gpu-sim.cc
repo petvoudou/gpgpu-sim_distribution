@@ -509,6 +509,17 @@ void shader_core_config::reg_options(class OptionParser *opp) {
       "the function unit, instead of at writeback (0 = off)",
       "0");
   option_parser_register(
+      opp, "-gpgpu_const_latency_extra", OPT_UINT32, &const_latency_extra,
+      "[ada-ext] extra cycles before the result of ld.const is available "
+      "(with -gpgpu_perfect_inst_const_cache; 0 = off)",
+      "0");
+  option_parser_register(
+      opp, "-gpgpu_const_serialize_cycles", OPT_UINT32,
+      &const_serialize_cycles,
+      "[ada-ext] constant loads of one warp to N distinct lines occupy the "
+      "constant port (N-1) x this many extra cycles (0 = off)",
+      "0");
+  option_parser_register(
       opp, "-gpgpu_l1_miss_latency", OPT_UINT32, &l1_miss_latency,
       "[ada-ext] cycles after which an L1 load miss is sent to L2 (tag "
       "check early in the L1 pipeline; 0 = full -gpgpu_l1_latency)",

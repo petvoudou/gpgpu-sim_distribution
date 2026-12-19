@@ -2345,6 +2345,10 @@ class shader_core_config : public core_config {
   // [ada-ext] a load that misses L1 leaves the L1 pipeline after this many
   // cycles instead of the full hit latency (0 = off)
   unsigned l1_miss_latency = 0;
+  // [ada-ext] constant cache (perfect mode): extra latency of ld.const and
+  // cycles per additional distinct line in a warp (0 = off)
+  unsigned const_latency_extra = 0;
+  unsigned const_serialize_cycles = 0;
 
   unsigned max_sp_latency;
   unsigned max_int_latency;
@@ -2831,6 +2835,10 @@ class shader_core_ctx : public core_t {
     m_warp[warp_id]->dec_inst_in_pipeline();
   }  // also used in writeback()
   void store_ack(class mem_fetch *mf);
+  // [ada-ext] release a register at a later cycle (bypass / const latency)
+  void schedule_reg_release(unsigned long long at, unsigned w, unsigned r) {
+    m_early_release.insert(std::make_pair(at, std::make_pair(w, r)));
+  }
   unsigned m_orphan_stores = 0;  // [ada-ext] acks still due to retired warps
   unsigned m_stores_in_flight = 0;  // [ada-ext] all write acks still due
   bool warp_waiting_at_mem_barrier(unsigned warp_id);

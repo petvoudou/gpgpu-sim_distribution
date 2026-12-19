@@ -2513,6 +2513,20 @@ bool ldst_unit::constant_cycle(warp_inst_t &inst, mem_stage_stall_type &rc_fail,
   if (inst.active_count() == 0) return true;
 
   mem_stage_stall_type fail;
+  // [ada-ext] a warp reading N distinct constant lines is served one line
+  // at a time
+  if (m_config->const_serialize_cycles && !inst.const_ser_init) {
+    inst.const_ser_init = true;
+    unsigned n = inst.accessq_count();
+    inst.set_dispatch_delay(
+        n > 1 ? (n - 1) * m_config->const_serialize_cycles + 1 : 0);
+  }
+  if (m_config->const_serialize_cycles && inst.dispatch_delay()) {
+    rc_fail = BK_CONF;
+    fail_type = C_MEM;
+    m_stats->gpgpu_n_cmem_portconflict++;
+    return false;
+  }
   if (m_config->perfect_inst_const_cache) {
     fail = NO_RC_FAIL;
     unsigned access_count = inst.accessq_count();
@@ -3637,7 +3651,18 @@ void ldst_unit::cycle() {
         }
         if (!pending_requests) {
           m_core->warp_inst_complete(*m_dispatch_reg);
-          m_scoreboard->releaseRegisters(m_dispatch_reg);
+          if (m_config->const_latency_extra &&
+              m_dispatch_reg->space.get_type() == const_space) {
+            // [ada-ext] constant cache hit latency beyond the pipeline
+            unsigned long long at = m_core->get_gpu()->gpu_sim_cycle +
+                                    m_core->get_gpu()->gpu_tot_sim_cycle +
+                                    m_config->const_latency_extra;
+            for (unsigned r = 0; r < MAX_OUTPUT_VALUES; r++)
+              if (m_dispatch_reg->out[r] > 0)
+                m_core->schedule_reg_release(at, m_dispatch_reg->warp_id(),
+                                             m_dispatch_reg->out[r]);
+          } else
+            m_scoreboard->releaseRegisters(m_dispatch_reg);
 
           // release LDGSTS
           if (m_dispatch_reg->m_is_ldgsts) {

@@ -1440,6 +1440,7 @@ class inst_t {
   unsigned latency;  // operation latency
   // [ada-ext] destination registers already released (operand bypass)
   bool regs_released_early = false;
+  bool const_ser_init = false;  // [ada-ext] -gpgpu_const_serialize_cycles
   unsigned initiation_interval;
 
   unsigned data_size;  // what is the size of the word being operated on?
@@ -1697,6 +1698,7 @@ class warp_inst_t : public inst_t {
   }
 
   bool has_dispatch_delay() { return cycles > 0; }
+  void set_dispatch_delay(unsigned c) { cycles = c; }  // [ada-ext]
 
   void print(FILE *fout) const;
   unsigned get_uid() const { return m_uid; }
