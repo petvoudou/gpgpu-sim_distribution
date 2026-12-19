@@ -472,6 +472,9 @@ class gpgpu_sim_config : public power_config,
     m_valid = true;
   }
   unsigned get_core_freq() const { return core_freq; }
+  // [ada-ext] multiplier applied to %clock64 (legacy GPGPU-Sim: 4,
+  // real hardware: 1)
+  unsigned gpgpu_clock64_scale;
   unsigned num_shader() const { return m_shader_config.num_shader(); }
   // [ada-ext] for %nwarpid
   unsigned max_warps_per_shader() const {

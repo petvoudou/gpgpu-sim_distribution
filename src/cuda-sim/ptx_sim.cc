@@ -202,16 +202,18 @@ void ptx_thread_info::set_done() {
   m_cycle_done = m_gpu->gpu_sim_cycle;
 }
 
-unsigned ptx_thread_info::get_builtin(int builtin_id, unsigned dim_mod) {
+unsigned long long ptx_thread_info::get_builtin(int builtin_id,
+                                               unsigned dim_mod) {
   assert(m_valid);
   switch ((builtin_id & 0xFFFF)) {
     case CLOCK_REG:
       return (unsigned)(m_gpu->gpu_sim_cycle + m_gpu->gpu_tot_sim_cycle);
     case CLOCK64_REG:
-      // Change return value to unsigned long long?
-      // Currently returns 32-bit unsigned, which may cause truncation for large
-      // values. GPGPUSim clock is 4 times slower - multiply by 4
-      return (m_gpu->gpu_sim_cycle + m_gpu->gpu_tot_sim_cycle) * 4;
+      // [ada-ext] full 64-bit value; scale is configurable
+      // (-gpgpu_clock64_scale, legacy default 4, hardware-accurate 1)
+      return (unsigned long long)(m_gpu->gpu_sim_cycle +
+                                  m_gpu->gpu_tot_sim_cycle) *
+             get_gpu()->get_config().gpgpu_clock64_scale;
     case HALFCLOCK_ID:
       // GPGPUSim clock is 4 times slower - multiply by 4
       // Hardware clock counter is incremented at half the shader clock

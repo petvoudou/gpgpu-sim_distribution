@@ -817,6 +817,14 @@ void gpgpu_sim_config::reg_options(option_parser_t opp) {
                          "-1");
   gpgpu_ctx->stats->ptx_file_line_stats_options(opp);
 
+  // [ada-ext] %clock64 scale (legacy behaviour multiplied by 4)
+  option_parser_register(opp, "-gpgpu_clock64_scale", OPT_UINT32,
+                         &gpgpu_clock64_scale,
+                         "Multiplier applied to %clock64 reads. Legacy "
+                         "GPGPU-Sim used 4; real hardware counts SM cycles "
+                         "(use 1). Default: 4",
+                         "4");
+
   // Jin: kernel launch latency
   option_parser_register(opp, "-gpgpu_kernel_launch_latency", OPT_INT32,
                          &(gpgpu_ctx->device_runtime->g_kernel_launch_latency),
