@@ -104,6 +104,16 @@ void cuda_sim::ptx_opcocde_latency_options(option_parser_t opp) {
       "initiation interval of -ptx_opcode_latency_int/-initiation_int. "
       "Default 0",
       "0");
+  // [ada-ext] In PTX mode the simulator issues instructions in PTX order,
+  // whereas ptxas schedules the SASS (e.g. hoists all loads of an unrolled
+  // loop body ahead of their uses). With an in-order issue model, PTX order
+  // serializes memory latencies that the hardware overlaps.
+  option_parser_register(
+      opp, "-ptx_list_schedule", OPT_BOOL, &ptx_list_schedule,
+      "Reorder the instructions of each basic block at load time by "
+      "critical-path list scheduling (long-latency loads first), keeping "
+      "all register and memory dependences. Default 0",
+      "0");
   option_parser_register(
       opp, "-ptx_opcode_initiation_int", OPT_CSTR, &opcode_initiation_int,
       "Opcode initiation intervals for integers <ADD,MAX,MUL,MAD,DIV,SHFL>"
@@ -293,10 +303,156 @@ void gpgpu_t::gpgpu_ptx_sim_unbindTexture(
 
 #define MAX_INST_SIZE 8 /*bytes*/
 
+// [ada-ext] ptxas-like list scheduling of one function (-ptx_list_schedule).
+// A basic block is a maximal run of instructions without labels; every
+// instruction that is not in a whitelist of side-effect-free ALU ops and
+// loads is a fence: nothing moves across it. Within a region between fences,
+// instructions are reordered by critical-path priority (global/local load
+// latency 300, SFU 20, ALU 4) subject to RAW/WAR/WAW register dependences and
+// load/store ordering (loads may pass loads; nothing passes a store, atomic
+// or barrier because those are fences).
+namespace {
+struct sched_node {
+  ptx_instruction *pI;
+  std::vector<const symbol *> rd, wr;
+  std::vector<int> succ;
+  int npred = 0;
+  int lat = 4;
+  long prio = 0;
+};
+
+bool sched_reorderable(const ptx_instruction *pI) {
+  switch (pI->get_opcode()) {
+    case ABS_OP: case ADD_OP: case AND_OP: case ANDN_OP: case BFE_OP:
+    case BFI_OP: case CNOT_OP: case CVT_OP: case CVTA_OP: case EX2_OP:
+    case FMA_OP: case LG2_OP: case MAD24_OP: case MAD_OP: case MAX_OP:
+    case MIN_OP: case MOV_OP: case MUL24_OP: case MUL_OP: case NEG_OP:
+    case NOT_OP: case OR_OP: case ORN_OP: case PRMT_OP: case RCP_OP:
+    case RSQRT_OP: case SELP_OP: case SHF_OP: case SHL_OP: case SHR_OP:
+    case SQRT_OP: case SUB_OP: case XOR_OP: case SIN_OP: case COS_OP:
+    case LD_OP:
+      break;
+    case SETP_OP:  // only the single-destination form
+      if (pI->get_num_operands() != 3) return false;
+      break;
+    default:
+      return false;
+  }
+  for (int o : pI->get_options())
+    if (o == EXTP_OPTION) return false;  // .cc: implicit carry register
+  // special registers (%clock64, %globaltimer, %tid, ...) are fences, so
+  // timing probes never move relative to the code they time
+  for (auto it = pI->op_iter_begin(); it != pI->op_iter_end(); ++it)
+    if (it->is_builtin()) return false;
+  if (pI->get_opcode() == LD_OP) {
+    memory_space_t s = pI->get_space();
+    if (s.get_type() != global_space && s.get_type() != const_space &&
+        s.get_type() != param_space_kernel && s.get_type() != shared_space)
+      return false;
+  }
+  return true;
+}
+
+void sched_operand_syms(const operand_info &o, std::vector<const symbol *> &v) {
+  if (o.is_vector()) {
+    for (unsigned k = 0; k < o.get_vect_nelem(); k++) v.push_back(o.vec_symbol(k));
+  } else if (o.is_reg() || o.is_memory_operand()) {
+    if (o.get_symbol()) v.push_back(o.get_symbol());
+  }
+}
+
+void sched_region(std::vector<ptx_instruction *> &reg) {
+  int n = reg.size();
+  if (n < 3) return;
+  std::vector<sched_node> nd(n);
+  for (int i = 0; i < n; i++) {
+    ptx_instruction *pI = reg[i];
+    nd[i].pI = pI;
+    int k = 0;
+    for (auto it = pI->op_iter_begin(); it != pI->op_iter_end(); ++it, ++k)
+      sched_operand_syms(*it, k == 0 ? nd[i].wr : nd[i].rd);
+    if (pI->has_pred()) {
+      nd[i].rd.push_back(pI->get_pred().get_symbol());
+      // a predicated write may keep the old value: it also reads it
+      nd[i].rd.insert(nd[i].rd.end(), nd[i].wr.begin(), nd[i].wr.end());
+    }
+    int op = pI->get_opcode();
+    if (op == LD_OP) {
+      int s = pI->get_space().get_type();
+      nd[i].lat = (s == global_space) ? 300 : (s == shared_space ? 30 : 30);
+    } else if (op == EX2_OP || op == LG2_OP || op == RCP_OP || op == RSQRT_OP ||
+               op == SQRT_OP || op == SIN_OP || op == COS_OP) {
+      nd[i].lat = 20;
+    }
+  }
+  auto inter = [](const std::vector<const symbol *> &a,
+                  const std::vector<const symbol *> &b) {
+    for (auto x : a)
+      for (auto y : b)
+        if (x == y) return true;
+    return false;
+  };
+  for (int j = 0; j < n; j++)
+    for (int i = 0; i < j; i++)
+      if (inter(nd[i].wr, nd[j].rd) || inter(nd[i].rd, nd[j].wr) ||
+          inter(nd[i].wr, nd[j].wr)) {
+        nd[i].succ.push_back(j);
+        nd[j].npred++;
+      }
+  for (int i = n - 1; i >= 0; i--) {
+    long p = 0;
+    for (int s : nd[i].succ) p = std::max(p, nd[s].prio);
+    nd[i].prio = p + nd[i].lat;
+  }
+  std::vector<ptx_instruction *> out;
+  std::vector<bool> done(n, false);
+  for (int step = 0; step < n; step++) {
+    int best = -1;
+    for (int i = 0; i < n; i++)
+      if (!done[i] && nd[i].npred == 0 &&
+          (best < 0 || nd[i].prio > nd[best].prio))
+        best = i;  // ties: original order (first found)
+    assert(best >= 0);
+    done[best] = true;
+    out.push_back(nd[best].pI);
+    for (int s : nd[best].succ) nd[s].npred--;
+  }
+  reg = out;
+}
+}  // namespace
+
+static void ptx_list_schedule_function(std::list<ptx_instruction *> &insts) {
+  std::list<ptx_instruction *> out;
+  std::vector<ptx_instruction *> region;
+  unsigned moved = 0;
+  auto flush = [&]() {
+    std::vector<ptx_instruction *> before = region;
+    sched_region(region);
+    for (size_t i = 0; i < region.size(); i++) moved += region[i] != before[i];
+    out.insert(out.end(), region.begin(), region.end());
+    region.clear();
+  };
+  for (ptx_instruction *pI : insts) {
+    if (!pI->is_label() && sched_reorderable(pI)) {
+      region.push_back(pI);
+    } else {
+      flush();
+      out.push_back(pI);
+    }
+  }
+  flush();
+  insts.swap(out);
+  printf("GPGPU-Sim PTX: [ada-ext] list scheduling moved %u instructions\n",
+         moved);
+}
+
 void function_info::ptx_assemble() {
   if (m_assembled) {
     return;
   }
+
+  if (gpgpu_ctx->func_sim->ptx_list_schedule)  // [ada-ext]
+    ptx_list_schedule_function(m_instructions);
 
   // get the instructions into instruction memory...
   unsigned num_inst = m_instructions.size();

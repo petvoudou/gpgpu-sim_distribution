@@ -148,6 +148,8 @@ class cuda_sim {
   // [ada-ext] Turing/Ampere/Ada execution-unit mapping (see cuda-sim.cc)
   bool ptx_bitop_on_sfu;
   bool ptx_alu_int_rates;
+  // [ada-ext] ptxas-like list scheduling of each basic block at load time
+  bool ptx_list_schedule;
   int cp_count;
   int cp_cta_resume;
   int g_ptxinfo_error_detected;
