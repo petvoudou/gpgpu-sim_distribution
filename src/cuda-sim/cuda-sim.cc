@@ -763,9 +763,21 @@ void ptx_instruction::set_opcode_and_latency() {
    * [4] DIV
    * [5] SHFL
    */
-  sscanf(gpgpu_ctx->func_sim->opcode_latency_int, "%u,%u,%u,%u,%u,%u",
-         &int_latency[0], &int_latency[1], &int_latency[2], &int_latency[3],
-         &int_latency[4], &int_latency[5]);
+  // [ada-ext] Most shipped configs give only 5 int latencies/initiation
+  // intervals; the 6th (SHFL/MATCH) used to stay uninitialised (garbage
+  // latency, crashes in the result bus). Default it and warn once.
+  int_latency[5] = 32;
+  int_init[5] = 2;
+  int n_int_lat = sscanf(gpgpu_ctx->func_sim->opcode_latency_int,
+                         "%u,%u,%u,%u,%u,%u", &int_latency[0], &int_latency[1],
+                         &int_latency[2], &int_latency[3], &int_latency[4],
+                         &int_latency[5]);
+  static bool warned_shfl = false;
+  if (n_int_lat < 6 && !warned_shfl) {
+    printf("GPGPU-Sim PTX: [ada-ext] WARNING -ptx_opcode_latency_int has no "
+           "SHFL entry; using latency %u\n", int_latency[5]);
+    warned_shfl = true;
+  }
   sscanf(gpgpu_ctx->func_sim->opcode_latency_fp, "%u,%u,%u,%u,%u",
          &fp_latency[0], &fp_latency[1], &fp_latency[2], &fp_latency[3],
          &fp_latency[4]);
@@ -774,7 +786,7 @@ void ptx_instruction::set_opcode_and_latency() {
          &dp_latency[4]);
   sscanf(gpgpu_ctx->func_sim->opcode_latency_sfu, "%u", &sfu_latency);
   sscanf(gpgpu_ctx->func_sim->opcode_latency_tensor, "%u", &tensor_latency);
-  sscanf(gpgpu_ctx->func_sim->opcode_initiation_int, "%u,%u,%u,%u,%u,%u",
+  sscanf(gpgpu_ctx->func_sim->opcode_initiation_int, "%u,%u,%u,%u,%u,%u",  // [ada-ext] [5] defaulted above
          &int_init[0], &int_init[1], &int_init[2], &int_init[3], &int_init[4],
          &int_init[5]);
   sscanf(gpgpu_ctx->func_sim->opcode_initiation_fp, "%u,%u,%u,%u,%u",
