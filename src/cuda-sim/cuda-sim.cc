@@ -94,6 +94,16 @@ void cuda_sim::ptx_opcocde_latency_options(option_parser_t opp) {
       "Execute popc/clz/brev/bfind on the SFU with the SFU latency and "
       "initiation interval (Turing+ XU pipe). Default 0",
       "0");
+  // [ada-ext] Integer/logic ops without their own latency class (shl, shr,
+  // and, or, xor, not, lop3, bfe, bfi, prmt, setp/selp on integers, ...)
+  // otherwise get latency 1 and initiation interval 1 (full rate), whereas
+  // the Ampere/Ada integer pipe runs at half rate (16 lanes/clk/SMSP).
+  option_parser_register(
+      opp, "-ptx_alu_int_rates", OPT_BOOL, &ptx_alu_int_rates,
+      "Integer ALU ops without a latency class use the INT ADD latency and "
+      "initiation interval of -ptx_opcode_latency_int/-initiation_int. "
+      "Default 0",
+      "0");
   option_parser_register(
       opp, "-ptx_opcode_initiation_int", OPT_CSTR, &opcode_initiation_int,
       "Opcode initiation intervals for integers <ADD,MAX,MUL,MAD,DIV,SHFL>"
@@ -1063,6 +1073,13 @@ void ptx_instruction::set_opcode_and_latency() {
   }
   set_fp_or_int_archop();
   set_mul_div_or_other_archop();
+  // [ada-ext] half-rate integer pipe for ALU ops without a latency class
+  if (gpgpu_ctx->func_sim->ptx_alu_int_rates && op == ALU_OP &&
+      oprnd_type == INT_OP && m_opcode != MOV_OP && m_opcode != NOP_OP &&
+      latency == 1 && initiation_interval == 1) {
+    latency = int_latency[0];
+    initiation_interval = int_init[0];
+  }
 }
 
 void ptx_thread_info::ptx_fetch_inst(inst_t &inst) const {
