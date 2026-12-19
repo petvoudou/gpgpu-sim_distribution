@@ -2358,10 +2358,15 @@ mem_stage_stall_type ldst_unit::process_memory_access_queue_l1cache(
                                     m_core->get_gpu()->gpu_tot_sim_cycle);
       unsigned bank_id = m_config->m_L1D_config.set_bank(mf->get_addr());
       assert(bank_id < m_config->m_L1D_config.l1_banks);
+      unsigned stage = m_config->m_L1D_config.l1_latency - 1;
+      // [ada-ext] early tag check: a load miss skips the hit pipeline
+      if (m_config->l1_miss_latency && inst.is_load() &&
+          m_config->l1_miss_latency < m_config->m_L1D_config.l1_latency &&
+          cache->would_miss(mf->get_addr(), mf))
+        stage = m_config->l1_miss_latency - 1;
 
-      if ((l1_latency_queue[bank_id][m_config->m_L1D_config.l1_latency - 1]) ==
-          NULL) {
-        l1_latency_queue[bank_id][m_config->m_L1D_config.l1_latency - 1] = mf;
+      if ((l1_latency_queue[bank_id][stage]) == NULL) {
+        l1_latency_queue[bank_id][stage] = mf;
 
         if (mf->get_inst().is_store()) {
           unsigned inc_ack =

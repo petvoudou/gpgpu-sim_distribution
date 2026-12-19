@@ -2342,6 +2342,9 @@ class shader_core_config : public core_config {
   // [ada-ext] a warp may exit (and free its CTA slot) before the write acks
   // of its stores return; stores are fire-and-forget on hardware
   bool warp_exit_no_store_ack = false;
+  // [ada-ext] a load that misses L1 leaves the L1 pipeline after this many
+  // cycles instead of the full hit latency (0 = off)
+  unsigned l1_miss_latency = 0;
 
   unsigned max_sp_latency;
   unsigned max_int_latency;

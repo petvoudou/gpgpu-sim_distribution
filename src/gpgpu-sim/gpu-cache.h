@@ -1319,6 +1319,14 @@ class baseline_cache : public cache_t {
   }
 
   virtual ~baseline_cache() { delete m_tag_array; }
+  // [ada-ext] tag-only probe without side effects: would this access miss
+  // (line or sector absent and not already pending)?
+  bool would_miss(new_addr_type addr, mem_fetch *mf) const {
+    unsigned idx;
+    enum cache_request_status st = m_tag_array->probe(
+        m_config.block_addr(addr), idx, mf, mf->is_write(), true);
+    return st == MISS || st == SECTOR_MISS;
+  }
 
   void update_cache_parameters(cache_config &config) {
     m_config = config;
