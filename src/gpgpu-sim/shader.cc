@@ -1360,6 +1360,15 @@ bool shader_core_ctx::check_trywait_ready(const warp_inst_t *pI,
 }
 
 void shader_core_ctx::issue() {
+  // [ada-ext] early (bypass) register releases due this cycle
+  if (!m_early_release.empty()) {
+    unsigned long long now = m_gpu->gpu_sim_cycle + m_gpu->gpu_tot_sim_cycle;
+    auto it = m_early_release.begin();
+    while (it != m_early_release.end() && it->first <= now) {
+      m_scoreboard->releaseRegister(it->second.first, it->second.second);
+      it = m_early_release.erase(it);
+    }
+  }
   // Ensure fair round robin issu between schedulers
   unsigned j;
   for (unsigned i = 0; i < schedulers.size(); i++) {
@@ -2070,6 +2079,21 @@ void shader_core_ctx::execute() {
           (resbus = test_res_bus((*ready_reg)->latency)) != -1) {
         assert((*ready_reg)->latency < MAX_ALU_LATENCY);
         m_result_bus[resbus]->set((*ready_reg)->latency);
+        warp_inst_t *wi = *ready_reg;  // [ada-ext]
+        unsigned k = (wi->op == DP_OP && m_config->dep_release_early_dp)
+                         ? m_config->dep_release_early_dp
+                         : m_config->dep_release_early;
+        if (k > 0) {
+          unsigned long long now =
+              m_gpu->gpu_sim_cycle + m_gpu->gpu_tot_sim_cycle;
+          unsigned lat = wi->latency;
+          unsigned long long at = now + (lat > k ? lat - k : 0);
+          for (unsigned r = 0; r < MAX_OUTPUT_VALUES; r++)
+            if (wi->out[r] > 0)
+              m_early_release.insert(
+                  std::make_pair(at, std::make_pair(wi->warp_id(), wi->out[r])));
+          wi->regs_released_early = true;
+        }
         m_fu[n]->issue(issue_inst);
       } else if (!schedule_wb_now) {
         m_fu[n]->issue(issue_inst);
@@ -2210,7 +2234,8 @@ void shader_core_ctx::writeback() {
 
     m_operand_collector->writeback(*pipe_reg);
     unsigned warp_id = pipe_reg->warp_id();
-    m_scoreboard->releaseRegisters(pipe_reg);
+    if (!pipe_reg->regs_released_early)  // [ada-ext]
+      m_scoreboard->releaseRegisters(pipe_reg);
     m_warp[warp_id]->dec_inst_in_pipeline();
     warp_inst_complete(*pipe_reg);
     m_gpu->gpu_sim_insn_last_update_sid = m_sid;

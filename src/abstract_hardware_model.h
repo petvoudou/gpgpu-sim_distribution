@@ -1438,6 +1438,8 @@ class inst_t {
   // int arch_reg[MAX_REG_OPERANDS]; // register number for bank conflict
   // evaluation
   unsigned latency;  // operation latency
+  // [ada-ext] destination registers already released (operand bypass)
+  bool regs_released_early = false;
   unsigned initiation_interval;
 
   unsigned data_size;  // what is the size of the word being operated on?

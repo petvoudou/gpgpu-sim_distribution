@@ -2327,6 +2327,13 @@ class shader_core_config : public core_config {
   // [ada-ext] barrier release latency: base + per_warp x warps of the CTA
   float bar_release_base = 0.0f, bar_release_per_warp = 0.0f;
   char *bar_release_str = nullptr;
+  // [ada-ext] operand bypass: release the destination registers of a
+  // fixed-latency (non-memory) instruction max(0, latency - k) cycles after
+  // it enters its function unit instead of at writeback; 0 = off
+  unsigned dep_release_early = 0;
+  // [ada-ext] separate offset for FP64 (its latency is clamped to the
+  // initiation interval in the pipeline model); 0 = use dep_release_early
+  unsigned dep_release_early_dp = 0;
 
   unsigned max_sp_latency;
   unsigned max_int_latency;
@@ -3231,6 +3238,9 @@ class shader_core_ctx : public core_t {
   ifetch_buffer_t m_inst_fetch_buffer;
   std::vector<register_set> m_pipeline_reg;
   Scoreboard *m_scoreboard;
+  // [ada-ext] pending early register releases: cycle -> (warp, reg)
+  std::multimap<unsigned long long, std::pair<unsigned, unsigned> >
+      m_early_release;
   opndcoll_base_t *m_operand_collector;
   int m_active_warps;
   std::vector<register_set *> m_specilized_dispatch_reg;

@@ -503,6 +503,16 @@ void shader_core_config::reg_options(class OptionParser *opp) {
       opp, "-gpgpu_shmem_limited_broadcast", OPT_BOOL, &shmem_limited_broadcast,
       "Limit shared memory to do one broadcast per cycle (default on)", "1");
   option_parser_register(
+      opp, "-gpgpu_dep_release_early", OPT_UINT32, &dep_release_early,
+      "[ada-ext] operand bypass: release destination registers of "
+      "fixed-latency instructions max(0, latency - k) cycles after they enter "
+      "the function unit, instead of at writeback (0 = off)",
+      "0");
+  option_parser_register(
+      opp, "-gpgpu_dep_release_early_dp", OPT_UINT32, &dep_release_early_dp,
+      "[ada-ext] -gpgpu_dep_release_early for FP64 instructions (0 = same)",
+      "0");
+  option_parser_register(
       opp, "-gpgpu_barrier_release_latency", OPT_CSTR, &bar_release_str,
       "[ada-ext] extra cycles between the last warp reaching a CTA barrier "
       "and the release of the waiting warps: <base>,<per warp of the CTA> "
