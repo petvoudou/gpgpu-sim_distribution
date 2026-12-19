@@ -1191,6 +1191,7 @@ void ptx_instruction::pre_decode() {
       } else if (o.is_vector()) {
         is_vectorin = 1;
         unsigned num_elem = o.get_vect_nelem();
+        if (memory_op != no_memory_op) vec_width = num_elem;  // [ada-ext]
         if (num_elem >= 1) out[0] = o.reg1_num();
         if (num_elem >= 2) out[1] = o.reg2_num();
         if (num_elem >= 3) out[2] = o.reg3_num();
@@ -1224,6 +1225,7 @@ void ptx_instruction::pre_decode() {
         // now
         is_vectorout = 1;
         unsigned num_elem = o.get_vect_nelem();
+        if (memory_op != no_memory_op) vec_width = num_elem;  // [ada-ext]
         if (num_elem >= 1) in[m + 0] = o.reg1_num();
         if (num_elem >= 2) in[m + 1] = o.reg2_num();
         if (num_elem >= 3) in[m + 2] = o.reg3_num();

@@ -492,6 +492,11 @@ void shader_core_config::reg_options(class OptionParser *opp) {
   option_parser_register(
       opp, "-gpgpu_shmem_limited_broadcast", OPT_BOOL, &shmem_limited_broadcast,
       "Limit shared memory to do one broadcast per cycle (default on)", "1");
+  option_parser_register(
+      opp, "-gpgpu_shmem_conflict_cycles", OPT_UINT32, &shmem_conflict_cycles,
+      "[ada-ext] cycles per additional shared-memory bank-conflict way "
+      "(default 1)",
+      "1");
   option_parser_register(opp, "-gpgpu_shmem_warp_parts", OPT_INT32,
                          &mem_warp_parts,
                          "Number of portions a warp is divided into for shared "

@@ -355,10 +355,19 @@ void warp_inst_t::generate_mem_accesses() {
           }
           // FIXME: deferred allocation of shared memory should not accumulate
           // across kernel launches assert( addr < m_config->gpgpu_shmem_size );
-          unsigned bank = m_config->shmem_bank_func(addr);
-          new_addr_type word =
-              line_size_based_tag_func(addr, m_config->WORD_SIZE);
-          bank_accs[bank][word]++;
+          // [ada-ext] every 4-byte word of a wide (64/128-bit, vector)
+          // access is counted, not only the first one
+          unsigned nwords =
+              m_config->shmem_conflict_cycles > 1
+                  ? std::max(1u, (data_size * vec_width + 3) / 4)
+                  : 1;
+          for (unsigned k = 0; k < nwords; k++) {
+            new_addr_type a = addr + 4 * k;
+            unsigned bank = m_config->shmem_bank_func(a);
+            new_addr_type word =
+                line_size_based_tag_func(a, m_config->WORD_SIZE);
+            bank_accs[bank][word]++;
+          }
         }
 
         if (m_config->shmem_limited_broadcast) {
@@ -423,9 +432,19 @@ void warp_inst_t::generate_mem_accesses() {
           total_accesses += max_bank_accesses;
         }
       }
-      assert(total_accesses > 0 && total_accesses <= m_config->warp_size);
+      assert(total_accesses > 0 &&
+             total_accesses <= m_config->warp_size * 4);
       cycles = total_accesses;  // shared memory conflicts modeled as larger
                                 // initiation interval
+      if (m_config->shmem_conflict_cycles > 1) {
+        // a warp needs (32 x size / 128 B) wavefronts without any conflict
+        // (4 for 128-bit accesses); only the extra ones are replays
+        unsigned base = std::max(
+            1u, (unsigned)(m_config->warp_size * data_size * vec_width / 128));
+        if (total_accesses > base)
+          cycles = base + m_config->shmem_conflict_cycles *
+                              (total_accesses - base);
+      }
       m_config->gpgpu_ctx->stats->ptx_file_line_stats_add_smem_bank_conflict(
           pc, total_accesses);
       break;

@@ -711,6 +711,9 @@ class core_config {
 
   // shared memory bank conflict checking parameters
   bool shmem_limited_broadcast;
+  // [ada-ext] cycles per additional conflicting access (replay); Ampere/Ada
+  // measure ~2 (warp_load_cycles_vs_stride: 24 + 2 x (ways - 1))
+  unsigned shmem_conflict_cycles = 1;
   static const address_type WORD_SIZE = 4;
   unsigned num_shmem_bank;
   unsigned shmem_bank_func(address_type addr) const {
@@ -1438,6 +1441,8 @@ class inst_t {
   unsigned initiation_interval;
 
   unsigned data_size;  // what is the size of the word being operated on?
+  // [ada-ext] elements per thread of a vector memory access (v2/v4)
+  unsigned vec_width = 1;
   memory_space_t space;
   cache_operator_type cache_op;
 
