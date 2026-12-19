@@ -4806,6 +4806,7 @@ void barrier_set_t::warp_reaches_barrier(unsigned cta_id, unsigned warp_id,
       m_bar_id_to_warps[bar_id] &= ~at_sync;
       m_bar_id_to_warps_arrive[bar_id] &= ~at_arrive;
       m_warp_at_barrier &= ~at_sync;
+      delay_release(at_sync, warps_in_cta.count());  // [ada-ext]
       if (bar_type == RED) {
         m_shader->broadcast_barrier_reduction(cta_id, bar_id, at_sync);
       }
@@ -4821,6 +4822,7 @@ void barrier_set_t::warp_reaches_barrier(unsigned cta_id, unsigned warp_id,
       m_bar_id_to_warps[bar_id] &= ~at_sync;
       m_bar_id_to_warps_arrive[bar_id] &= ~at_arrive;
       m_warp_at_barrier &= ~at_sync;
+      delay_release(at_sync, warps_in_cta.count());  // [ada-ext]
       if (bar_type == RED) {
         m_shader->broadcast_barrier_reduction(cta_id, bar_id, at_sync);
       }
@@ -4857,7 +4859,26 @@ void barrier_set_t::warp_exit(unsigned warp_id) {
 
 // assertions
 bool barrier_set_t::warp_waiting_at_barrier(unsigned warp_id) const {
-  return m_warp_at_barrier.test(warp_id);
+  if (m_warp_at_barrier.test(warp_id)) return true;
+  // [ada-ext] released, but the release has not reached this warp yet
+  return !m_release_cycle.empty() && m_release_cycle[warp_id] >
+         m_shader->get_gpu()->gpu_sim_cycle +
+             m_shader->get_gpu()->gpu_tot_sim_cycle;
+}
+
+// [ada-ext] the hardware releases a CTA barrier ~23 + 2 x warps cycles after
+// the last warp arrives (mem2 --mode sync); GPGPU-Sim releases at once
+void barrier_set_t::delay_release(const warp_set_t &warps,
+                                  unsigned cta_warps) {
+  const shader_core_config *cfg = m_shader->get_config();
+  float d = cfg->bar_release_base + cfg->bar_release_per_warp * cta_warps;
+  if (d < 1.0f) return;
+  if (m_release_cycle.empty()) m_release_cycle.assign(m_max_warps_per_core, 0);
+  unsigned long long t = m_shader->get_gpu()->gpu_sim_cycle +
+                         m_shader->get_gpu()->gpu_tot_sim_cycle +
+                         (unsigned long long)(d + 0.5f);
+  for (unsigned w = 0; w < m_max_warps_per_core; w++)
+    if (warps.test(w)) m_release_cycle[w] = t;
 }
 
 void barrier_set_t::dump() {

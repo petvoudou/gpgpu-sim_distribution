@@ -493,6 +493,12 @@ void shader_core_config::reg_options(class OptionParser *opp) {
       opp, "-gpgpu_shmem_limited_broadcast", OPT_BOOL, &shmem_limited_broadcast,
       "Limit shared memory to do one broadcast per cycle (default on)", "1");
   option_parser_register(
+      opp, "-gpgpu_barrier_release_latency", OPT_CSTR, &bar_release_str,
+      "[ada-ext] extra cycles between the last warp reaching a CTA barrier "
+      "and the release of the waiting warps: <base>,<per warp of the CTA> "
+      "(default 0,0)",
+      "0,0");
+  option_parser_register(
       opp, "-gpgpu_shmem_conflict_cycles", OPT_UINT32, &shmem_conflict_cycles,
       "[ada-ext] cycles per additional shared-memory bank-conflict way "
       "(default 1)",

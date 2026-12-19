@@ -1497,6 +1497,10 @@ class barrier_set_t {
       m_bar_id_to_warps_arrive; /*set of warps reached ARRIVE barrier*/
   warp_set_t m_warp_active;
   warp_set_t m_warp_at_barrier;
+  // [ada-ext] cycle at which each warp released from a barrier may issue
+  // again (-gpgpu_barrier_release_latency)
+  std::vector<unsigned long long> m_release_cycle;
+  void delay_release(const warp_set_t &warps, unsigned cta_warps);
   shader_core_ctx *m_shader;
 };
 
@@ -2144,6 +2148,9 @@ class shader_core_config : public core_config {
   }
 
   void init() {
+    if (bar_release_str)  // [ada-ext]
+      sscanf(bar_release_str, "%f,%f", &bar_release_base,
+             &bar_release_per_warp);
     int ntok = sscanf(gpgpu_shader_core_pipeline_opt, "%d:%d",
                       &n_thread_per_shader, &warp_size);
     if (ntok != 2) {
@@ -2317,6 +2324,9 @@ class shader_core_config : public core_config {
   bool gpgpu_local_mem_map;
   bool gpgpu_ignore_resources_limitation;
   bool sub_core_model;
+  // [ada-ext] barrier release latency: base + per_warp x warps of the CTA
+  float bar_release_base = 0.0f, bar_release_per_warp = 0.0f;
+  char *bar_release_str = nullptr;
 
   unsigned max_sp_latency;
   unsigned max_int_latency;
