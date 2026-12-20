@@ -289,6 +289,13 @@ stream_manager::stream_manager(gpgpu_sim *gpu, bool cuda_launch_blocking) {
 
 bool stream_manager::operation(bool *sim) {
   bool check = check_finished_kernel();
+  // A kernel just finished and the GPU is idle: return before starting the
+  // next operation, so that the simulation thread prints the statistics
+  // and re-initialises the GPU (gpgpu_sim::init) before the next kernel.
+  // Otherwise, whether the next kernel starts from init() depends on
+  // whether the host thread has already queued it (non-deterministic
+  // cycle counts; see bug 147 in gpgpu_sim_thread_concurrent).
+  if (check && !m_gpu->active()) return check;
   pthread_mutex_lock(&m_lock);
   //    if(check)m_gpu->print_stats();
   stream_operation op = front();
