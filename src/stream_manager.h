@@ -297,6 +297,8 @@ class stream_manager {
   CUstream_st m_stream_zero;
   bool m_service_stream_zero;
   pthread_mutex_t m_lock;
+  // a kernel finished: start nothing new until the GPU has drained
+  bool m_drain = false;
   std::list<struct CUstream_st *>::iterator m_last_stream;
 };
 
