@@ -522,7 +522,8 @@ void shader_core_config::reg_options(class OptionParser *opp) {
   option_parser_register(
       opp, "-gpgpu_l1_miss_latency", OPT_UINT32, &l1_miss_latency,
       "[ada-ext] cycles after which an L1 load miss is sent to L2 (tag "
-      "check early in the L1 pipeline; 0 = full -gpgpu_l1_latency)",
+      "check early in the L1 pipeline; a miss takes the first free stage "
+      "from there on; 0 = full -gpgpu_l1_latency)",
       "0");
   option_parser_register(
       opp, "-gpgpu_warp_exit_no_store_ack", OPT_BOOL, &warp_exit_no_store_ack,

@@ -2359,11 +2359,20 @@ mem_stage_stall_type ldst_unit::process_memory_access_queue_l1cache(
       unsigned bank_id = m_config->m_L1D_config.set_bank(mf->get_addr());
       assert(bank_id < m_config->m_L1D_config.l1_banks);
       unsigned stage = m_config->m_L1D_config.l1_latency - 1;
-      // [ada-ext] early tag check: a load miss skips the hit pipeline
+      // [ada-ext] early tag check: a load miss skips the hit pipeline. It
+      // takes the first free stage from l1_miss_latency on, so that misses
+      // that cannot leave the L1 yet (miss queue or MSHRs full) still queue
+      // up behind each other in the pipeline, as they do without the option.
       if (m_config->l1_miss_latency && inst.is_load() &&
           m_config->l1_miss_latency < m_config->m_L1D_config.l1_latency &&
-          cache->would_miss(mf->get_addr(), mf))
-        stage = m_config->l1_miss_latency - 1;
+          cache->would_miss(mf->get_addr(), mf)) {
+        for (unsigned s = m_config->l1_miss_latency - 1;
+             s < m_config->m_L1D_config.l1_latency; s++)
+          if (l1_latency_queue[bank_id][s] == NULL) {
+            stage = s;
+            break;
+          }
+      }
 
       if ((l1_latency_queue[bank_id][stage]) == NULL) {
         l1_latency_queue[bank_id][stage] = mf;
