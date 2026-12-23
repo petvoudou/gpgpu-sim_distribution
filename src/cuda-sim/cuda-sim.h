@@ -151,6 +151,7 @@ class cuda_sim {
   // [ada-ext] ptxas-like list scheduling of each basic block at load time
   bool ptx_list_schedule;
   unsigned ptx_if_convert;
+  bool ptx_vectorize_shared;      // [ada-ext]
   int cp_count;
   int cp_cta_resume;
   int g_ptxinfo_error_detected;

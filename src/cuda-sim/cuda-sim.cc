@@ -122,6 +122,15 @@ void cuda_sim::ptx_opcocde_latency_options(option_parser_t opp) {
       "If-convert '@p bra L; <at most N ALU/load/store instructions>; L:' "
       "into predicated instructions at load time (0 = off). Default 0",
       "0");
+  // [ada-ext] ptxas merges scalar shared loads of adjacent words from one
+  // base register (an unrolled a[i] = As[k][4*t + i]) into LDS.64/LDS.128;
+  // the PTX keeps the scalar loads, so the shared pipe sees 2-4x as many.
+  option_parser_register(
+      opp, "-ptx_vectorize_shared", OPT_BOOL, &ptx_vectorize_shared,
+      "Merge 2 or 4 scalar 32-bit shared loads [r+o], [r+o+4], ... (o "
+      "aligned) within a basic block into one ld.shared.v2/.v4 at load time. "
+      "Default 0",
+      "0");
   option_parser_register(
       opp, "-ptx_opcode_initiation_int", OPT_CSTR, &opcode_initiation_int,
       "Opcode initiation intervals for integers <ADD,MAX,MUL,MAD,DIV,SHFL>"
@@ -479,6 +488,97 @@ static void ptx_if_convert_function(std::list<ptx_instruction *> &insts,
   printf("GPGPU-Sim PTX: [ada-ext] if-converted %u branches\n", nconv);
 }
 
+// [ada-ext] shared-load vectorization (-ptx_vectorize_shared). In a basic
+// block, unpredicated scalar 32-bit loads ld.shared [r+o], [r+o+4], [r+o+8],
+// [r+o+12] (o a multiple of 16; or a pair at o, o+4 with o a multiple of 8)
+// become one v4 (v2) load at the position of the first. A later load is
+// moved up only if no instruction in between is a fence (anything but the
+// side-effect-free ALU ops and loads of the list scheduler), writes the base
+// register, or reads or writes its destination; the destinations must be
+// distinct and differ from the base. The functional result is the same; like
+// ptxas, the merge assumes the base register is 16 (8) byte aligned.
+static bool vec_candidate(const ptx_instruction *pI) {
+  if (pI->is_label() || pI->get_opcode() != LD_OP || pI->has_pred() ||
+      pI->get_vector() || pI->get_space().get_type() != shared_space ||
+      pI->get_num_operands() != 2)
+    return false;
+  int t = pI->get_type();
+  if (t != F32_TYPE && t != B32_TYPE && t != U32_TYPE && t != S32_TYPE)
+    return false;
+  const operand_info &d = pI->dst(), &a = pI->src1();
+  if (!d.is_reg() || d.is_vector() || !a.is_memory_operand()) return false;
+  for (auto it = pI->op_iter_begin(); it != pI->op_iter_end(); ++it)
+    if (it->is_builtin()) return false;
+  return a.get_symbol() != NULL;
+}
+
+static void ptx_vectorize_shared_function(std::list<ptx_instruction *> &insts) {
+  std::vector<ptx_instruction *> v(insts.begin(), insts.end());
+  std::vector<bool> dead(v.size(), false);
+  unsigned n4 = 0, n2 = 0;
+  for (size_t i = 0; i < v.size(); i++) {
+    if (dead[i] || !vec_candidate(v[i])) continue;
+    const ptx_instruction *L0 = v[i];
+    const symbol *base = L0->src1().get_symbol();
+    int o = L0->src1().get_addr_offset(), t = L0->get_type();
+    // collect the loads of o+4, o+8, o+12 in this block, while legal
+    size_t at[4] = {i, 0, 0, 0};
+    const symbol *dst[4] = {L0->dst().get_symbol(), NULL, NULL, NULL};
+    std::vector<const symbol *> written;  // by instructions in between
+    std::vector<const symbol *> read;
+    for (size_t j = i + 1; j < v.size(); j++) {
+      ptx_instruction *pI = v[j];
+      if (pI->is_label()) break;
+      bool cand = !dead[j] && vec_candidate(pI) && pI->get_type() == t &&
+                  pI->src1().get_symbol() == base;
+      int k = cand ? (pI->src1().get_addr_offset() - o) : -1;
+      if (cand && k > 0 && k % 4 == 0 && k / 4 < 4 && !at[k / 4]) {
+        const symbol *d = pI->dst().get_symbol();
+        bool ok = d != base;
+        for (auto s : written) ok = ok && s != d;
+        for (auto s : read) ok = ok && s != d;
+        for (int m = 0; m < 4; m++) ok = ok && dst[m] != d;
+        if (ok) {
+          at[k / 4] = j;
+          dst[k / 4] = d;
+          continue;  // moved up: it is not "in between" for the others
+        }
+      }
+      if (!sched_reorderable(pI)) break;  // fence
+      std::vector<const symbol *> w, r;
+      int q = 0;
+      for (auto it = pI->op_iter_begin(); it != pI->op_iter_end(); ++it, ++q)
+        sched_operand_syms(*it, q == 0 ? w : r);
+      if (pI->has_pred()) r.push_back(pI->get_pred().get_symbol());
+      bool stop = false;
+      for (auto s : w) stop = stop || s == base;
+      if (stop) break;
+      // a load merged later moves above this instruction, so this
+      // instruction must not read or write that load's destination
+      // (checked against 'written' and 'read' when the load is found);
+      // destinations of loads already merged are written earlier than
+      // before, which an instruction after them cannot observe
+      written.insert(written.end(), w.begin(), w.end());
+      read.insert(read.end(), r.begin(), r.end());
+    }
+    unsigned n = 0;
+    if (o % 16 == 0 && at[1] && at[2] && at[3])
+      n = 4;
+    else if (o % 8 == 0 && at[1])
+      n = 2;
+    if (!n) continue;
+    v[i]->make_vector_load(dst, n, n == 4 ? V4_TYPE : V2_TYPE);
+    for (unsigned m = 1; m < n; m++) dead[at[m]] = true;
+    (n == 4 ? n4 : n2)++;
+  }
+  std::list<ptx_instruction *> out;
+  for (size_t i = 0; i < v.size(); i++)
+    if (!dead[i]) out.push_back(v[i]);
+  insts.swap(out);
+  printf("GPGPU-Sim PTX: [ada-ext] vectorized %u v4 and %u v2 shared loads\n",
+         n4, n2);
+}
+
 static void ptx_list_schedule_function(std::list<ptx_instruction *> &insts) {
   std::list<ptx_instruction *> out;
   std::vector<ptx_instruction *> region;
@@ -512,6 +612,8 @@ void function_info::ptx_assemble() {
   if (gpgpu_ctx->func_sim->ptx_if_convert)  // [ada-ext]
     ptx_if_convert_function(m_instructions,
                             gpgpu_ctx->func_sim->ptx_if_convert);
+  if (gpgpu_ctx->func_sim->ptx_vectorize_shared)  // [ada-ext]
+    ptx_vectorize_shared_function(m_instructions);
   if (gpgpu_ctx->func_sim->ptx_list_schedule)  // [ada-ext]
     ptx_list_schedule_function(m_instructions);
 

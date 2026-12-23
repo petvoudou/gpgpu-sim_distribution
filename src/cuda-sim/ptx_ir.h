@@ -974,6 +974,13 @@ class ptx_instruction : public warp_inst_t {
     m_neg_pred = neg;
     m_pred_mod = mod;
   }
+  // [ada-ext] load vectorization (-ptx_vectorize_shared): this scalar load
+  // becomes a v2/v4 load into the n given registers
+  void make_vector_load(const symbol *const *d, unsigned n, int vspec) {
+    m_operands[0] = operand_info(d[0], d[1], n > 2 ? d[2] : NULL,
+                                 n > 3 ? d[3] : NULL, gpgpu_ctx);
+    m_vector_spec = vspec;
+  }
   const char *get_source() const { return m_source.c_str(); }
 
   const std::list<int> get_scalar_type() const { return m_scalar_type; }
