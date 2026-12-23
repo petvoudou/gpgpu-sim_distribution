@@ -152,6 +152,7 @@ class cuda_sim {
   bool ptx_list_schedule;
   unsigned ptx_if_convert;
   bool ptx_vectorize_shared;      // [ada-ext]
+  bool ptx_list_schedule_stores;  // [ada-ext]
   int cp_count;
   int cp_cta_resume;
   int g_ptxinfo_error_detected;

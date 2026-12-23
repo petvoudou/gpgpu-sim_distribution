@@ -125,6 +125,14 @@ void cuda_sim::ptx_opcocde_latency_options(option_parser_t opp) {
   // [ada-ext] ptxas merges scalar shared loads of adjacent words from one
   // base register (an unrolled a[i] = As[k][4*t + i]) into LDS.64/LDS.128;
   // the PTX keeps the scalar loads, so the shared pipe sees 2-4x as many.
+  // [ada-ext] stores as fences keep the LDGs of a tile copy
+  // (ld.global; st.shared; ld.global; st.shared ...) one round trip apart
+  option_parser_register(
+      opp, "-ptx_list_schedule_stores", OPT_BOOL, &ptx_list_schedule_stores,
+      "With -ptx_list_schedule: global and shared stores are scheduled too, "
+      "ordered with every load and store of the same space, so that loads "
+      "of another space can pass them. Default 0",
+      "0");
   option_parser_register(
       opp, "-ptx_vectorize_shared", OPT_BOOL, &ptx_vectorize_shared,
       "Merge 2 or 4 scalar 32-bit shared loads [r+o], [r+o+4], ... (o "
@@ -370,6 +378,30 @@ bool sched_reorderable(const ptx_instruction *pI) {
   return true;
 }
 
+// [ada-ext] -ptx_list_schedule_stores: a global or shared store is not a
+// fence for the list scheduler; it is ordered after and before every memory
+// access of the same space (memory edges in sched_region), so loads of the
+// other space can pass it, as ptxas hoists the LDGs of a tile copy above its
+// STSs
+bool sched_movable_store(const ptx_instruction *pI) {
+  if (pI->get_opcode() != ST_OP) return false;
+  int s = pI->get_space().get_type();
+  if (s != global_space && s != shared_space) return false;
+  for (auto it = pI->op_iter_begin(); it != pI->op_iter_end(); ++it)
+    if (it->is_builtin()) return false;
+  return true;
+}
+
+// memory space of a load or store for the ordering edges (-1: none)
+int sched_mem_space(const ptx_instruction *pI) {
+  int op = pI->get_opcode();
+  if (op != LD_OP && op != ST_OP) return -1;
+  int s = pI->get_space().get_type();
+  // read-only spaces cannot alias a store
+  if (s == const_space || s == param_space_kernel) return -1;
+  return s;
+}
+
 void sched_operand_syms(const operand_info &o, std::vector<const symbol *> &v) {
   if (o.is_vector()) {
     for (unsigned k = 0; k < o.get_vect_nelem(); k++) v.push_back(o.vec_symbol(k));
@@ -386,8 +418,9 @@ void sched_region(std::vector<ptx_instruction *> &reg) {
     ptx_instruction *pI = reg[i];
     nd[i].pI = pI;
     int k = 0;
+    bool store = pI->get_opcode() == ST_OP;
     for (auto it = pI->op_iter_begin(); it != pI->op_iter_end(); ++it, ++k)
-      sched_operand_syms(*it, k == 0 ? nd[i].wr : nd[i].rd);
+      sched_operand_syms(*it, (k == 0 && !store) ? nd[i].wr : nd[i].rd);
     if (pI->has_pred()) {
       nd[i].rd.push_back(pI->get_pred().get_symbol());
       // a predicated write may keep the old value: it also reads it
@@ -412,7 +445,11 @@ void sched_region(std::vector<ptx_instruction *> &reg) {
   for (int j = 0; j < n; j++)
     for (int i = 0; i < j; i++)
       if (inter(nd[i].wr, nd[j].rd) || inter(nd[i].rd, nd[j].wr) ||
-          inter(nd[i].wr, nd[j].wr)) {
+          inter(nd[i].wr, nd[j].wr) ||
+          ((nd[i].pI->get_opcode() == ST_OP ||
+            nd[j].pI->get_opcode() == ST_OP) &&
+           sched_mem_space(nd[i].pI) >= 0 &&
+           sched_mem_space(nd[i].pI) == sched_mem_space(nd[j].pI))) {
         nd[i].succ.push_back(j);
         nd[j].npred++;
       }
@@ -579,7 +616,8 @@ static void ptx_vectorize_shared_function(std::list<ptx_instruction *> &insts) {
          n4, n2);
 }
 
-static void ptx_list_schedule_function(std::list<ptx_instruction *> &insts) {
+static void ptx_list_schedule_function(std::list<ptx_instruction *> &insts,
+                                       bool stores) {
   std::list<ptx_instruction *> out;
   std::vector<ptx_instruction *> region;
   unsigned moved = 0;
@@ -591,7 +629,8 @@ static void ptx_list_schedule_function(std::list<ptx_instruction *> &insts) {
     region.clear();
   };
   for (ptx_instruction *pI : insts) {
-    if (!pI->is_label() && sched_reorderable(pI)) {
+    if (!pI->is_label() &&
+        (sched_reorderable(pI) || (stores && sched_movable_store(pI)))) {
       region.push_back(pI);
     } else {
       flush();
@@ -615,7 +654,8 @@ void function_info::ptx_assemble() {
   if (gpgpu_ctx->func_sim->ptx_vectorize_shared)  // [ada-ext]
     ptx_vectorize_shared_function(m_instructions);
   if (gpgpu_ctx->func_sim->ptx_list_schedule)  // [ada-ext]
-    ptx_list_schedule_function(m_instructions);
+    ptx_list_schedule_function(m_instructions,
+                               gpgpu_ctx->func_sim->ptx_list_schedule_stores);
 
   // get the instructions into instruction memory...
   unsigned num_inst = m_instructions.size();
