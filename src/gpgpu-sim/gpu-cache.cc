@@ -1759,16 +1759,25 @@ enum cache_request_status data_cache::wr_miss_wa_lazy_fetch_on_read(
     return RESERVATION_FAIL;  // cannot handle request this cycle
   }
 
-  if (m_config.m_write_policy == WRITE_THROUGH) {
-    send_write_request(mf, cache_event(WRITE_REQUEST_SENT), time, events);
-  }
-
   bool wb = false;
   evicted_block_info evicted;
 
+  // Allocate the line first. If every line of the set is reserved, fail
+  // before anything is sent or changed: before, the write was already sent
+  // (and sent again when the store was retried) and the block at the
+  // unset cache_index was marked modified, corrupting a reserved line.
   cache_request_status m_status =
       m_tag_array->access(block_addr, time, cache_index, wb, evicted, mf);
+  if (m_status == RESERVATION_FAIL) {
+    m_stats.inc_fail_stats(mf->get_access_type(), LINE_ALLOC_FAIL,
+                           mf->get_streamID());
+    return RESERVATION_FAIL;
+  }
   assert(m_status != HIT);
+
+  if (m_config.m_write_policy == WRITE_THROUGH) {
+    send_write_request(mf, cache_event(WRITE_REQUEST_SENT), time, events);
+  }
   cache_block_t *block = m_tag_array->get_block(cache_index);
   if (!block->is_modified_line()) {
     m_tag_array->inc_dirty();
