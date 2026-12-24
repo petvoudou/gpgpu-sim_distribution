@@ -537,9 +537,10 @@ void ptx_thread_info::get_vector_operand_values(const operand_info &op,
     const symbol *sym = NULL;
     sym = op.vec_symbol(idx);
     if (strcmp(sym->name().c_str(), "_") != 0) {
-      reg_map_t::iterator reg_iter = m_regs.back().find(sym);
-      assert(reg_iter != m_regs.back().end());
-      ptx_regs[idx] = reg_iter->second;
+      // nvcc packs never-written halves, e.g. mov.b64 %rd, {%r_lo, %r_undef}
+      // when only the low half is used later: read them like get_reg() does
+      // for scalars (0, with a one-time warning) instead of asserting.
+      ptx_regs[idx] = get_reg(sym);
     }
   }
 }
