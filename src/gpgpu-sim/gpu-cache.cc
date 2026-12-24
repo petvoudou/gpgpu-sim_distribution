@@ -257,6 +257,9 @@ enum cache_request_status tag_array::probe(new_addr_type addr, unsigned &idx,
   unsigned long long valid_timestamp = (unsigned)-1;
 
   bool all_reserved = true;
+  // LRU/FIFO modified line held back only by the dirty-ratio limit
+  unsigned dirty_line = (unsigned)-1;
+  unsigned long long dirty_timestamp = (unsigned)-1;
   // check for hit or pending hit
   for (unsigned way = 0; way < m_config.m_assoc; way++) {
     unsigned index = set_index * m_config.m_assoc + way;
@@ -313,8 +316,24 @@ enum cache_request_status tag_array::probe(new_addr_type addr, unsigned &idx,
             }
           }
         }
+      } else {
+        unsigned long long ts =
+            m_config.m_replacement_policy == FIFO ? line->get_alloc_time()
+                                                  : line->get_last_access_time();
+        if (ts < dirty_timestamp) {
+          dirty_timestamp = ts;
+          dirty_line = index;
+        }
       }
     }
+  }
+  // The dirty-ratio limit is cache-wide: a set can fill with modified lines
+  // while the cache as a whole stays below the limit. Every later miss to
+  // that set then failed for ever (deadlock: random kernel calC sk0521, a
+  // store loop on a 96 KB L1). Replace the oldest modified line instead.
+  if (all_reserved && dirty_line != (unsigned)-1) {
+    all_reserved = false;
+    valid_line = dirty_line;
   }
   if (all_reserved) {
     assert(m_config.m_alloc_policy == ON_MISS);
