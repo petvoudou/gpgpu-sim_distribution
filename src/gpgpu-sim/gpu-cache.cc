@@ -1287,9 +1287,18 @@ void baseline_cache::fill(mem_fetch *mf, unsigned time) {
   assert(e->second.m_valid);
   mf->set_data_size(e->second.m_data_size);
   mf->set_addr(e->second.m_addr);
-  if (m_config.m_alloc_policy == ON_MISS)
+  if (m_config.m_alloc_policy == ON_MISS) {
     m_tag_array->fill(e->second.m_cache_index, time, mf);
-  else if (m_config.m_alloc_policy == ON_FILL) {
+    // lines and sectors reserved by requests merged into this entry
+    auto r = m_merged_alloc.equal_range(e->second.m_block_addr);
+    for (auto it = r.first; it != r.second; ++it) {
+      cache_block_t *block = m_tag_array->get_block(it->second.first);
+      bool before = block->is_modified_line();
+      block->fill(time, it->second.second, mf->get_access_byte_mask());
+      if (block->is_modified_line() && !before) m_tag_array->inc_dirty();
+    }
+    m_merged_alloc.erase(r.first, r.second);
+  } else if (m_config.m_alloc_policy == ON_FILL) {
     m_tag_array->fill(e->second.m_block_addr, time, mf, mf->is_write());
   } else
     abort();
@@ -1397,11 +1406,29 @@ void baseline_cache::send_read_request(new_addr_type addr,
   bool mshr_hit = m_mshrs.probe(mshr_addr);
   bool mshr_avail = !m_mshrs.full(mshr_addr);
   if (mshr_hit && mshr_avail) {
+    enum cache_request_status st;
     if (read_only)
-      m_tag_array->access(block_addr, time, cache_index, mf);
+      st = m_tag_array->access(block_addr, time, cache_index, mf);
     else
-      m_tag_array->access(block_addr, time, cache_index, wb, evicted, mf);
-
+      st = m_tag_array->access(block_addr, time, cache_index, wb, evicted, mf);
+    // The MSHR merges by mshr_addr, but the tag lookup can still allocate:
+    // a line (MISS, the pending line holds another sector) or a sector
+    // (SECTOR_MISS). The entry's fill covers only the first request, so
+    // remember what this request reserved and fill it with the entry.
+    // If the entry's fill has already arrived (it is being drained), fill
+    // now: no later fill would release the reservation.
+    if (m_config.m_alloc_policy == ON_MISS && (st == MISS || st == SECTOR_MISS)) {
+      if (m_mshrs.is_ready(mshr_addr)) {
+        cache_block_t *block = m_tag_array->get_block(cache_index);
+        bool before = block->is_modified_line();
+        block->fill(time, mf->get_access_sector_mask(),
+                    mf->get_access_byte_mask());
+        if (block->is_modified_line() && !before) m_tag_array->inc_dirty();
+      } else {
+        m_merged_alloc.insert(
+            {mshr_addr, {cache_index, mf->get_access_sector_mask()}});
+      }
+    }
     m_mshrs.add(mshr_addr, mf);
     m_stats.inc_stats(mf->get_access_type(), MSHR_HIT, mf->get_streamID());
     do_miss = true;

@@ -1050,6 +1050,11 @@ class mshr_table {
   bool busy() const { return false; }
   /// Accept a new cache fill response: mark entry ready for processing
   void mark_ready(new_addr_type block_addr, bool &has_atomic);
+  /// true if the entry's fill has arrived and it is being drained
+  bool is_ready(new_addr_type block_addr) const {
+    return std::find(m_current_response.begin(), m_current_response.end(),
+                     block_addr) != m_current_response.end();
+  }
   /// Returns true if ready accesses exist
   bool access_ready() const { return !m_current_response.empty(); }
   /// Returns next ready access
@@ -1454,6 +1459,11 @@ class baseline_cache : public cache_t {
   typedef std::map<mem_fetch *, extra_mf_fields> extra_mf_fields_lookup;
 
   extra_mf_fields_lookup m_extra_mf_fields;
+  // lines/sectors reserved by requests merged into a pending MSHR entry,
+  // by mshr_addr: (cache index, sector mask), filled with the entry
+  std::multimap<new_addr_type,
+                std::pair<unsigned, mem_access_sector_mask_t>>
+      m_merged_alloc;
 
   cache_stats m_stats;
 
